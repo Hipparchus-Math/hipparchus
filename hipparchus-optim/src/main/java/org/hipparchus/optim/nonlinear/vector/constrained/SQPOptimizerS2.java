@@ -692,7 +692,6 @@ public class SQPOptimizerS2 extends AbstractSQPOptimizer2 {
         // Solve
         QPDualActiveSolverOption optQP=new QPDualActiveSolverOption();
         optQP.setEps(this.getSettings().getEpsQP());
-        optQP.setEpsRelaxation(this.getSettings().getEpsQP());
         optQP.setMatrixMode(QPMatrixMode.CHOLESKY);
         final LagrangeSolution sol = getQPSolver().optimize(optQP,
                 new ObjectiveFunction(new QuadraticFunction(L1, g1, 0)),
@@ -761,7 +760,6 @@ public class SQPOptimizerS2 extends AbstractSQPOptimizer2 {
 
         QPDualActiveSolverOption optQP=new QPDualActiveSolverOption();
         optQP.setEps(this.getSettings().getEpsQP());
-        optQP.setEpsRelaxation(this.getSettings().getEpsQP());
         optQP.setMatrixMode(QPMatrixMode.CHOLESKY);
         // --- QUADRATIC OBJECTIVE ---
         // Objective: 0.5 * d^T * L * d + J^T * d
@@ -804,7 +802,6 @@ public class SQPOptimizerS2 extends AbstractSQPOptimizer2 {
         }
         QPDualActiveSolverOption optQP=new QPDualActiveSolverOption();
         optQP.setEps(this.getSettings().getEpsQP());
-        optQP.setEpsRelaxation(this.getSettings().getEpsQP());
         optQP.setMatrixMode(QPMatrixMode.FULL);
         LagrangeSolution sol = getQPSolver().optimize(optQP,new ObjectiveFunction(q), iqc);
 
