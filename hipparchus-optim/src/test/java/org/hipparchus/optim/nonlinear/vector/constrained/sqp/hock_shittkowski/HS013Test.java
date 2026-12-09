@@ -90,7 +90,8 @@ public class HS013Test {
         sqpOption.setGradientMode(GradientMode.FORWARD);
         
         
-        InitialGuess guess = new InitialGuess(new double[]{0.01, 0.01});
+        // Project the original starting point (-2, -2) onto the simple bounds.
+        InitialGuess guess = new InitialGuess(new double[]{0.0, 0.0});
         SimpleBounds bounds=new SimpleBounds(new double[]{0.0,0.0},
                                              new double[]{Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY});
         SQPOptimizerS2 optimizer = HSProblemTestUtils.newOptimizer();

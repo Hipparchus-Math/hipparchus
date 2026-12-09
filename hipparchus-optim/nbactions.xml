@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<actions>
+        <action>
+            <actionName>test.single</actionName>
+            <packagings>
+                <packaging>*</packaging>
+            </packagings>
+            <goals>
+                <goal>process-test-classes</goal>
+                <goal>surefire:test</goal>
+            </goals>
+            <properties>
+                <test>${packageClassName}</test>
+                <maros.meszaros.verbose>true</maros.meszaros.verbose>
+                <hipparchus.debug.sqp>true</hipparchus.debug.sqp>
+            </properties>
+        </action>
+    </actions>

@@ -19,7 +19,9 @@ package org.hipparchus.optim.nonlinear.vector.constrained;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathIllegalArgumentException;
+import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.ArrayRealVector;
 import org.hipparchus.linear.DecompositionSolver;
 import org.hipparchus.linear.MatrixUtils;
@@ -473,8 +475,14 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
 
     /**
      * Main optimization routine.
-     *
-     * @return the optimal solution or null if infeasible
+     * <p>
+     * If neither a primal nor a dual step is available before refinement, the
+     * last complete iterate is recovered by restoring the primal point and
+     * reinserting the inequalities removed during the unsuccessful attempt.
+     * The existing KKT refinement recomputes the multipliers before the
+     * optimization loop resumes. No relaxed feasibility tolerance is used.
+     * </p>
+     * @return the optimal solution or a failure solution containing an error code
      */
     @Override
     public LagrangeSolution doOptimize() {
@@ -564,6 +572,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
         int iteration = 0;
         boolean refinementDone = false;
         // Active-set loop for all constraints
+        optimizationLoop:
         while (mc != 0 && iteration++ < maxIter) {
 
             // Check Dual Feasibility delete constraint with negative multiplier and recalculate solution
@@ -647,6 +656,12 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 final int constraintIndex = kViolated;
                 final boolean equality = constraintIndex < p;
 
+                // Keep only the primal point and the indices of removed inequalities.
+                // The checkpoint is created lazily before the first partial step.
+                // The refinement will reconstruct the multipliers on recovery.
+                RealVector savedX = null;
+                List<Integer> removedConstraints = null;
+
                 // Dual step loop update multiplier and x (if step is also in primal)
                 // until primal step is not done
                 while (iteration++ < maxIter) {
@@ -666,15 +681,45 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                     signedStep = reverseStep ? -t : t;
 
                     if (!Double.isFinite(t)) {
-                        return cvMax < this.settings.getEpsRelaxation() ?
-                               buildSolution(x, u, active, G, g0, g, p, m) :
-                               buildFailureSolution(ERROR_INFEASIBLE);
+                        if (!refinementDone) {
+                            if (savedX != null) {
+                                x = savedX;
+                                // Keep the surviving constraints in the factorization.
+                                // Reinsert the removed inequalities in removal order.
+                                // Multipliers will be recomputed in the resulting order.
+                                for (final int index : removedConstraints) {
+                                    final RealVector restoredD = qrUpdater.computeD(C.getRowVector(index));
+                                    if (!qrUpdater.addConstraint(restoredD)) {
+                                        return buildFailureSolution(ERROR_NUMERICAL);
+                                    }
+                                    active.add(index);
+                                    activeMask[index] = true;
+                                }
+                            }
+                            // Recover a complete primal-dual iterate, then recheck
+                            // dual feasibility and all constraint violations.
+                            final Pair<RealVector, RealVector> xy =
+                                    recomputeXY(x, G, g0, C, c0, qrUpdater, active);
+                            if (xy == null) {
+                                return buildFailureSolution(ERROR_NUMERICAL);
+                            }
+                            x = xy.getFirst();
+                            u = xy.getSecond();
+                            refinementDone = true;
+                            continue optimizationLoop;
+                        }
+                        return buildFailureSolution(ERROR_INFEASIBLE);
                     }
 
                     if (t1 <= t2) {
                         break; // Primal full step (exit from dual step loop)
                     } else {
-                        // Manage dual step
+                        // Manage dual step. Save the original primal iterate before
+                        // the first partial step, only while refinement is available.
+                        if (!refinementDone && savedX == null) {
+                            savedX = x.copy();
+                            removedConstraints = new ArrayList<>();
+                        }
                         if (t1 < Double.POSITIVE_INFINITY) {
                             // Step is also in primal x = x.add(z.mapMultiply(t));
                             x.combineToSelf(1.0, signedStep, z);
@@ -685,6 +730,9 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                         qrUpdater.deleteConstraint(dropIndex);
                         final int removedConstraint = active.remove(dropIndex);
                         activeMask[removedConstraint] = false;
+                        if (removedConstraints != null) {
+                            removedConstraints.add(removedConstraint);
+                        }
 
                     }
                 }
@@ -746,22 +794,48 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
     }
 
     /**
-     * Computes the inverse of a lower-triangular matrix via forward
-     * substitution.
-     *
+     * Computes the inverse of a lower triangular matrix by forward substitution,
+     * processing one row of the inverse at a time.
+     * <p>
+     * From {@code L * inverse = I}, row {@code i} is obtained from the
+     * previously computed rows and the diagonal entry {@code L(i, i)}.
+     * Only the structurally nonzero region is processed. This reduces the
+     * leading arithmetic cost from approximately n cubed to n cubed divided
+     * by three compared with solving n full triangular systems.
+     * </p>
      * @param L lower triangular matrix
-     * @return inverse of Lower Triangular Matrix
+     * @return inverse of the lower triangular matrix
+     * @throws MathIllegalArgumentException if the matrix is not square
+     * @throws MathRuntimeException if a diagonal entry has an absolute value
+     *         smaller than {@link Precision#SAFE_MIN}
      */
     private RealMatrix inverseLowerTriangular(final RealMatrix L) {
         final int n = L.getRowDimension();
-        final RealMatrix Linv = MatrixUtils.createRealMatrix(n, n);
-        for (int i = 0; i < n; i++) {
-            final RealVector e = new ArrayRealVector(n);
-            e.setEntry(i, 1.0);
-            MatrixUtils.solveLowerTriangularSystem(L, e);
-            Linv.setColumnVector(i, e);
+        if (L.getColumnDimension() != n) {
+            throw new MathIllegalArgumentException(LocalizedCoreFormats.NON_SQUARE_MATRIX,
+                                                   n, L.getColumnDimension());
         }
-        return Linv;
+        final RealMatrix inverse = MatrixUtils.createRealMatrix(n, n);
+        for (int i = 0; i < n; ++i) {
+            final double diagonal = L.getEntry(i, i);
+            if (FastMath.abs(diagonal) < Precision.SAFE_MIN) {
+                throw new MathRuntimeException(
+                        LocalizedCoreFormats.ZERO_DENOMINATOR);
+            }
+            final RealVector row = new ArrayRealVector(n);
+            for (int k = 0; k < i; ++k) {
+                final double lik = L.getEntry(i, k);
+                for (int j = 0; j <= k; ++j) {
+                    row.setEntry(j, row.getEntry(j) - lik * inverse.getEntry(k, j));
+                }
+            }
+            for (int j = 0; j < i; ++j) {
+                row.setEntry(j, row.getEntry(j) / diagonal);
+            }
+            row.setEntry(i, 1.0 / diagonal);
+            inverse.setRowVector(i, row);
+        }
+        return inverse;
     }
 
     /**
