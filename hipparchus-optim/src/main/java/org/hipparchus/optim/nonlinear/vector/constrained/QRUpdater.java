@@ -16,6 +16,7 @@
  */
 package org.hipparchus.optim.nonlinear.vector.constrained;
 
+import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
@@ -31,8 +32,8 @@ import org.hipparchus.util.Precision;
  */
 public class QRUpdater {
 
-    /** The full working matrix J (representing the basis of the subspace). */
-    private final RealMatrix J;
+    /** Transpose of the working matrix J, with one basis vector per row. */
+    private final Array2DRowRealMatrix JT;
 
     /** The upper triangular factor R of the active constraints. */
     private final RealMatrix R;
@@ -53,19 +54,19 @@ public class QRUpdater {
     private final double[] sList;
 
     /**
-     * Constructs a new QRUpdater given the lower triangular matrix L.
+     * Constructs a new QRUpdater from the inverse lower triangular Cholesky factor.
      * <p>
-     * J is initialized as L^T using matrix-level operations to preserve
-     * block-storage benefits if n is large.
+     * The transpose of J is stored in row-oriented form to allow sequential
+     * access during orthogonal transformations.
      * </p>
-     * @param L lower triangular matrix from Cholesky decomposition.
+     * @param L inverse of the lower triangular Cholesky factor.
      */
     public QRUpdater(final RealMatrix L) {
         this.n = L.getRowDimension();
         this.iq = 0;
 
-        // Initialize J and R through MatrixUtils to exploit BlockRealMatrix for large n
-        this.J = L.transpose();
+        // getData() supplies an independent row-oriented copy.
+        this.JT = new Array2DRowRealMatrix(L.getData(), false);
         this.R = MatrixUtils.createRealMatrix(n, n);
 
         // Pre-allocated workspace for Givens rotations and rollback
@@ -134,16 +135,16 @@ public class QRUpdater {
 
         final double xny = ss / (1.0 + cc);
 
-        // Apply the same reflector to columns j - 1 and j of J.
+        // Apply the same reflector to rows j - 1 and j of JT.
         for (int k = 0; k < n; k++) {
-            final double t1 = J.getEntry(k, j - 1);
-            final double t2 = J.getEntry(k, j);
+            final double t1 = JT.getEntry(j - 1, k);
+            final double t2 = JT.getEntry(j, k);
 
             final double newT1 = t1 * cc + t2 * ss;
             final double newT2 = xny * (t1 + newT1) - t2;
 
-            J.setEntry(k, j - 1, newT1);
-            J.setEntry(k, j, newT2);
+            JT.setEntry(j - 1, k, newT1);
+            JT.setEntry(j, k, newT2);
         }
     }
 
@@ -171,14 +172,14 @@ public class QRUpdater {
             final double xny = ss / (1.0 + cc);
 
             for (int k = 0; k < n; k++) {
-                final double t1 = J.getEntry(k, j - 1);
-                final double t2 = J.getEntry(k, j);
+                final double t1 = JT.getEntry(j - 1, k);
+                final double t2 = JT.getEntry(j, k);
 
                 final double newT1 = t1 * cc + t2 * ss;
                 final double newT2 = xny * (t1 + newT1) - t2;
 
-                J.setEntry(k, j - 1, newT1);
-                J.setEntry(k, j, newT2);
+                JT.setEntry(j - 1, k, newT1);
+                JT.setEntry(j, k, newT2);
             }
         }
 
@@ -270,16 +271,16 @@ public class QRUpdater {
             R.setEntry(j + 1, k, newT2);
         }
 
-        // Apply the same reflector to columns j and j + 1 of J.
+        // Apply the same reflector to rows j and j + 1 of JT.
         for (int k = 0; k < n; k++) {
-            final double t1 = J.getEntry(k, j);
-            final double t2 = J.getEntry(k, j + 1);
+            final double t1 = JT.getEntry(j, k);
+            final double t2 = JT.getEntry(j + 1, k);
 
             final double newT1 = t1 * cc + t2 * ss;
             final double newT2 = xny * (t1 + newT1) - t2;
 
-            J.setEntry(k, j, newT1);
-            J.setEntry(k, j + 1, newT2);
+            JT.setEntry(j, k, newT1);
+            JT.setEntry(j + 1, k, newT2);
         }
     }
 }
@@ -297,7 +298,7 @@ public class QRUpdater {
                 continue;
             }
             for (int row = 0; row < n; row++) {
-                zRaw[row] += J.getEntry(row, col) * val;
+                zRaw[row] += JT.getEntry(col, row) * val;
             }
         }
         return new ArrayRealVector(zRaw, false);
@@ -372,7 +373,7 @@ public class QRUpdater {
                 continue;
             }
             for (int row = 0; row < n; row++) {
-                out[row] += J.getEntry(row, col) * c;
+                out[row] += JT.getEntry(col, row) * c;
             }
         }
         return new ArrayRealVector(out, false);
@@ -385,11 +386,11 @@ public class QRUpdater {
         return (iq == n) ? R : (iq > 0 ? R.getSubMatrix(0, iq - 1, 0, iq - 1) : null);
     }
 
-    /** Get the full working matrix J.
+    /** Get a snapshot of the full working matrix J.
      * @return the full working matrix J
      */
     public RealMatrix getJ() {
-        return J;
+        return JT.transpose();
     }
 
     /** Get current number of active constraints.
@@ -404,7 +405,7 @@ public class QRUpdater {
      * @return d = J^T * a
      */
     public RealVector computeD(final RealVector a) {
-        return J.preMultiply(a);
+        return JT.operate(a);
     }
 
 }

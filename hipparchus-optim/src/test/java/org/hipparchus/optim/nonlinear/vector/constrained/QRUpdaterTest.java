@@ -16,7 +16,9 @@
  */
 package org.hipparchus.optim.nonlinear.vector.constrained;
 
+import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
+import org.hipparchus.linear.BlockRealMatrix;
 import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
@@ -116,6 +118,47 @@ public class QRUpdaterTest {
         updater.deleteConstraint(0);
         Assertions.assertEquals(0, updater.getIq());
         Assertions.assertNull(updater.getR());
+    }
+
+    @Test
+    public void testInverseCholeskyStorage() {
+        // Cross a block boundary and use a non-diagonal inverse factor.
+        final int n = 64;
+        final RealMatrix inverse = new BlockRealMatrix(n, n);
+        for (int i = 0; i < n; i++) {
+            inverse.setEntry(i, i, 1.0 + 0.01 * i);
+            if (i > 0) {
+                inverse.setEntry(i, i - 1, 0.1);
+            }
+        }
+        final QRUpdater block = new QRUpdater(inverse);
+        final QRUpdater array = new QRUpdater(new Array2DRowRealMatrix(inverse.getData(), false));
+        Assertions.assertEquals(0.0, block.getJ().subtract(inverse.transpose()).getNorm1(), 0.0);
+        Assertions.assertEquals(0.0, array.getJ().subtract(block.getJ()).getNorm1(), 0.0);
+        final RealVector a = new ArrayRealVector(n, 1.0);
+        final RealVector b = new ArrayRealVector(n);
+        b.setEntry(n - 1, 1.0);
+        Assertions.assertTrue(add(block, a));
+        Assertions.assertTrue(add(array, a));
+        Assertions.assertTrue(add(block, b));
+        Assertions.assertTrue(add(array, b));
+        block.deleteConstraint(0);
+        array.deleteConstraint(0);
+        final RealMatrix j = block.getJ();
+        Assertions.assertEquals(0.0, j.subtract(array.getJ()).getNorm1(), TOL);
+        Assertions.assertEquals(0.0, block.getR().subtract(array.getR()).getNorm1(), TOL);
+        final RealVector d = block.computeD(a);
+        Assertions.assertEquals(0.0, d.subtract(j.preMultiply(a)).getNorm(), 1.0e-12);
+        final RealVector inactive = d.copy();
+        inactive.setEntry(0, 0.0);
+        Assertions.assertEquals(0.0, block.computeZ(d).subtract(j.operate(inactive)).getNorm(), 1.0e-12);
+        final RealVector coeffs = new ArrayRealVector(1, 2.0);
+        Assertions.assertEquals(0.0,
+                                block.applyJActive(coeffs).subtract(j.getColumnVector(0).mapMultiply(2.0)).getNorm(),
+                                TOL);
+        Assertions.assertEquals(0.0, inverse.transpose().multiply(inverse).subtract(j.multiplyTransposed(j)).getNorm1(),
+                                1.0e-12);
+        Assertions.assertEquals(0.0, inverse.getEntry(0, 0) - 1.0, 0.0);
     }
 
     private static boolean add(final QRUpdater updater, final double... a) {

@@ -75,6 +75,9 @@ public class QPDualActiveSolver extends QPOptimizer {
     /** Machine epsilon for tolerance checks. */
     private static final double EPS = FastMath.ulp(1.0);
 
+    /** Maximum normalized constraint violation accepted on terminal numerical degeneracy. */
+    private static final double RECOVERY_TOLERANCE = 1.0e-8;
+
     /**
      * Maximum number of iterations allowed. Will be adjusted based on the problem
      * dimension.
@@ -480,7 +483,9 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
      * last complete iterate is recovered by restoring the primal point and
      * reinserting the inequalities removed during the unsuccessful attempt.
      * The existing KKT refinement recomputes the multipliers before the
-     * optimization loop resumes. No relaxed feasibility tolerance is used.
+     * optimization loop resumes. If both steps are unavailable after refinement,
+     * the last complete iterate is restored and accepted only if all constraints
+     * satisfy the terminal recovery tolerance.
      * </p>
      * @return the optimal solution or a failure solution containing an error code
      */
@@ -656,10 +661,11 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 final int constraintIndex = kViolated;
                 final boolean equality = constraintIndex < p;
 
-                // Keep only the primal point and the indices of removed inequalities.
-                // The checkpoint is created lazily before the first partial step.
-                // The refinement will reconstruct the multipliers on recovery.
+                // Checkpoint the last complete iterate before the first partial step.
+                // After refinement, preserve the multipliers and their constraint indices.
                 RealVector savedX = null;
+                RealVector savedU = null;
+                List<Integer> savedActive = null;
                 List<Integer> removedConstraints = null;
 
                 // Dual step loop update multiplier and x (if step is also in primal)
@@ -681,21 +687,19 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                     signedStep = reverseStep ? -t : t;
 
                     if (!Double.isFinite(t)) {
-                        if (!refinementDone) {
-                            if (savedX != null) {
-                                x = savedX;
-                                // Keep the surviving constraints in the factorization.
-                                // Reinsert the removed inequalities in removal order.
-                                // Multipliers will be recomputed in the resulting order.
-                                for (final int index : removedConstraints) {
-                                    final RealVector restoredD = qrUpdater.computeD(C.getRowVector(index));
-                                    if (!qrUpdater.addConstraint(restoredD)) {
-                                        return buildFailureSolution(ERROR_NUMERICAL);
-                                    }
-                                    active.add(index);
-                                    activeMask[index] = true;
+                        if (savedX != null) {
+                            x = savedX;
+                            // Reinsert the removed inequalities in removal order.
+                            for (final int index : removedConstraints) {
+                                final RealVector restoredD = qrUpdater.computeD(C.getRowVector(index));
+                                if (!qrUpdater.addConstraint(restoredD)) {
+                                    return buildFailureSolution(ERROR_NUMERICAL);
                                 }
+                                active.add(index);
+                                activeMask[index] = true;
                             }
+                        }
+                        if (!refinementDone) {
                             // Recover a complete primal-dual iterate, then recheck
                             // dual feasibility and all constraint violations.
                             final Pair<RealVector, RealVector> xy =
@@ -708,17 +712,36 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                             refinementDone = true;
                             continue optimizationLoop;
                         }
+                        if (savedU != null) {
+                            // The restored active set may have a different order.
+                            final int[] positions = new int[mc];
+                            for (int i = 0; i < savedActive.size(); i++) {
+                                positions[savedActive.get(i)] = i;
+                            }
+                            u = new ArrayRealVector(active.size());
+                            for (int i = 0; i < active.size(); i++) {
+                                u.setEntry(i, savedU.getEntry(positions[active.get(i)]));
+                            }
+                        }
+                        if (t1 == Double.POSITIVE_INFINITY && t2 == Double.POSITIVE_INFINITY &&
+                            !x.isNaN() && !x.isInfinite() && !u.isNaN() && !u.isInfinite() &&
+                            satisfiesRecoveryTolerance(C, c0, weights, p, x)) {
+                            return buildSolution(x, u, active, G, g0, g, p, m);
+                        }
                         return buildFailureSolution(ERROR_INFEASIBLE);
                     }
 
                     if (t1 <= t2) {
                         break; // Primal full step (exit from dual step loop)
                     } else {
-                        // Manage dual step. Save the original primal iterate before
-                        // the first partial step, only while refinement is available.
-                        if (!refinementDone && savedX == null) {
+                        // Save the complete iterate before the first partial step.
+                        if (savedX == null) {
                             savedX = x.copy();
                             removedConstraints = new ArrayList<>();
+                            if (refinementDone) {
+                                savedU = u.copy();
+                                savedActive = new ArrayList<>(active);
+                            }
                         }
                         if (t1 < Double.POSITIVE_INFINITY) {
                             // Step is also in primal x = x.add(z.mapMultiply(t));
@@ -760,6 +783,35 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
         }
 
         return buildSolution(x, u, active, G, g0, g, p, m);
+    }
+
+    /**
+     * Check all constraints, including active constraints, at the recovered point.
+     * @param C constraint matrix
+     * @param c0 constraint offsets
+     * @param weights reciprocal norms of constraint gradients
+     * @param p number of equality constraints
+     * @param x recovered primal point
+     * @return true if the normalized violations satisfy the recovery tolerance
+     */
+    private boolean satisfiesRecoveryTolerance(final RealMatrix C,
+                                               final RealVector c0,
+                                               final RealVector weights,
+                                               final int p,
+                                               final RealVector x) {
+        final RealVector residuals = C.operate(x);
+        residuals.combineToSelf(1.0, 1.0, c0);
+        for (int i = 0; i < residuals.getDimension(); i++) {
+            final double residual = residuals.getEntry(i);
+            final double violation = i < p ? FastMath.abs(residual) : FastMath.max(0.0, -residual);
+            final double weight = weights.getEntry(i);
+            // A zero gradient cannot reduce a nonzero constant violation.
+            final double scaled = weight > 0.0 ? violation * weight : violation;
+            if (!(scaled <= RECOVERY_TOLERANCE)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
