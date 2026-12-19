@@ -30,7 +30,6 @@ import org.hipparchus.optim.nonlinear.vector.constrained.SQPOptimizerS2;
 import org.hipparchus.optim.nonlinear.vector.constrained.SQPOption;
 import org.hipparchus.optim.nonlinear.vector.constrained.TwiceDifferentiableFunction;
 import org.hipparchus.util.FastMath;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
 public class HS013Test {
@@ -47,9 +46,7 @@ public class HS013Test {
              double x2=x.getEntry(1);
              double g1=2.0*(x1-2.0);
              double g2=2.0*x2;
-            return new ArrayRealVector(new double[]{g1,g2})
-                    
-                    ; }
+            return new ArrayRealVector(new double[]{g1,g2}); }
         @Override public RealMatrix hessian(RealVector x) { throw new UnsupportedOperationException(); }
     }
 
@@ -61,7 +58,7 @@ public class HS013Test {
         @Override public RealMatrix jacobian(RealVector x) { throw new UnsupportedOperationException(); }
         @Override public int dim() { return 2; }
     }
-    
+
     private static class HS013IneqNoBound extends InequalityConstraint {
         HS013IneqNoBound() { super(new ArrayRealVector(new double[]{ 0.0})); }
         @Override public RealVector value(RealVector x) {
@@ -69,7 +66,7 @@ public class HS013Test {
              double x2=x.getEntry(1);
             return new ArrayRealVector(new double[]{(1.0-x1)*(1.0-x1)*(1.0-x1) - x2});
         }
-        @Override public RealMatrix jacobian(RealVector x) { 
+        @Override public RealMatrix jacobian(RealVector x) {
              final double x1 = x.getEntry(0);
             final double  x2 = x.getEntry(1);
             final RealMatrix J = new Array2DRowRealMatrix(1, 2);
@@ -81,16 +78,12 @@ public class HS013Test {
         @Override public int dim() { return 2; }
     }
 
-   
-    
-     @Test
+    @Test
     public void testHS013() {
-         SQPOption sqpOption=new SQPOption();
-          
+        SQPOption sqpOption=new SQPOption();
         sqpOption.setGradientMode(GradientMode.FORWARD);
-        
-        
-        // Project the original starting point (-2, -2) onto the simple bounds.
+
+        // Starting point of TP13 in Schittkowski's PROB.FOR (MODE = 1).
         InitialGuess guess = new InitialGuess(new double[]{0.0, 0.0});
         SimpleBounds bounds=new SimpleBounds(new double[]{0.0,0.0},
                                              new double[]{Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY});

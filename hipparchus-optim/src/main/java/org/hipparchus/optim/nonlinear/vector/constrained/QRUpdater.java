@@ -17,7 +17,6 @@
 package org.hipparchus.optim.nonlinear.vector.constrained;
 
 import org.hipparchus.linear.Array2DRowRealMatrix;
-import org.hipparchus.linear.MatrixUtils;
 import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
 import org.hipparchus.linear.ArrayRealVector;
@@ -35,8 +34,8 @@ public class QRUpdater {
     /** Transpose of the working matrix J, with one basis vector per row. */
     private final Array2DRowRealMatrix JT;
 
-    /** The upper triangular factor R of the active constraints. */
-    private final RealMatrix R;
+    /** The upper triangular factor R of the active constraints, stored by rows. */
+    private final Array2DRowRealMatrix R;
 
     /** Number of currently active constraints. */
     private int iq;
@@ -67,7 +66,7 @@ public class QRUpdater {
 
         // getData() supplies an independent row-oriented copy.
         this.JT = new Array2DRowRealMatrix(L.getData(), false);
-        this.R = MatrixUtils.createRealMatrix(n, n);
+        this.R = new Array2DRowRealMatrix(n, n);
 
         // Pre-allocated workspace for Givens rotations and rollback
         this.tempDBuffer = new double[n];

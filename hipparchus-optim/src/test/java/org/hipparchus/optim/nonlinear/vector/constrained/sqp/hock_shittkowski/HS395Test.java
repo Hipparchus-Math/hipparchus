@@ -16,12 +16,10 @@
  */
 package org.hipparchus.optim.nonlinear.vector.constrained.sqp.hock_shittkowski;
 
-import java.util.Arrays;
-
+import org.hipparchus.linear.Array2DRowRealMatrix;
 import org.hipparchus.linear.ArrayRealVector;
-import org.hipparchus.linear.MatrixUtils;
-import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.linear.RealVector;
+import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.optim.InitialGuess;
 import org.hipparchus.optim.nonlinear.scalar.ObjectiveFunction;
 import org.hipparchus.optim.nonlinear.vector.constrained.EqualityConstraint;
@@ -31,109 +29,89 @@ import org.hipparchus.optim.nonlinear.vector.constrained.SQPOptimizerS2;
 import org.hipparchus.optim.nonlinear.vector.constrained.SQPOption;
 import org.hipparchus.optim.nonlinear.vector.constrained.TwiceDifferentiableFunction;
 import org.hipparchus.util.FastMath;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
-/** Test problem TP395 from the Schittkowski collection. */
 public class HS395Test {
 
-    /** Number of variables. */
-    private static final int N = 50;
-
-    /** Reference objective value. */
-    private static final double F_EXPECTED = 1.9166668;
-
-    @Test
-    public void testHS395() {
-        final double[] start = new double[N];
-        Arrays.fill(start, 2.0);
-
-        final SQPOptimizerS2 optimizer = HSProblemTestUtils.newOptimizer();
-        final SQPOption option = new SQPOption();
-        option.setGradientMode(GradientMode.CENTRAL);
-        final HS395Eq constraint = new HS395Eq();
-
-        final LagrangeSolution sol = optimizer.optimize(option,
-                                                        new InitialGuess(start),
-                                                        new ObjectiveFunction(new HS395Obj()),
-                                                        constraint);
-
-        HSProblemTestUtils.assertExpectedObjective(F_EXPECTED, sol);
-    }
-
-    /** Objective function. */
     private static class HS395Obj extends TwiceDifferentiableFunction {
-
-        /** {@inheritDoc} */
         @Override
-        public int dim() {
-            return N;
-        }
+        public int dim() { return 50; }
 
-        /** {@inheritDoc} */
         @Override
-        public double value(final RealVector x) {
+        public double value(RealVector x) {
             double sum = 0.0;
-            for (int i = 0; i < N; ++i) {
-                final double xi = x.getEntry(i);
-                sum += (i + 1.0) * (xi * xi + FastMath.pow(xi, 4));
+            //FX=FX+DBLE(I)*(X(I)**2+X(I)**4)
+            for (int i = 0; i < x.getDimension(); i++) {
+                double xi = x.getEntry(i);
+                double idx = 1.0*i + 1.0; // 1-based index
+                sum += idx * (xi * xi + FastMath.pow(xi, 4));
             }
             return sum;
         }
 
-        /** {@inheritDoc} */
+       
         @Override
-        public RealVector gradient(final RealVector x) {
-            final double[] g = new double[N];
-            for (int i = 0; i < N; ++i) {
+        public RealVector gradient(RealVector x) {
+            final double[] g = new double[50];
+            for (int i = 0; i < x.getDimension(); i++) {
                 final double xi = x.getEntry(i);
-                g[i] = (i + 1.0) * (2.0 * xi + 4.0 * xi * xi * xi);
+                final double idx = i + 1.0;
+                g[i] = idx * (2.0 * xi + 4.0 * xi * xi * xi);
             }
             return new ArrayRealVector(g, false);
         }
 
-        /** {@inheritDoc} */
-        @Override
-        public RealMatrix hessian(final RealVector x) {
-            throw new UnsupportedOperationException();
-        }
-
+        @Override public RealMatrix hessian(RealVector x) { throw new UnsupportedOperationException(); }
     }
 
-    /** Unit-sphere equality constraint. */
     private static class HS395Eq extends EqualityConstraint {
-
-        /** Simple constructor. */
         HS395Eq() {
-            super(new ArrayRealVector(1));
+            super(new ArrayRealVector(new double[]{0.0}));
         }
 
-        /** {@inheritDoc} */
         @Override
-        public int dim() {
-            return N;
-        }
-
-        /** {@inheritDoc} */
-        @Override
-        public RealVector value(final RealVector x) {
+        public RealVector value(RealVector x) {
             double sum = 0.0;
-            for (int i = 0; i < N; ++i) {
-                final double xi = x.getEntry(i);
-                sum += FastMath.pow(xi, 2);
+            for (int i = 0; i < x.getDimension(); i++) {
+                sum += FastMath.pow(x.getEntry(i), 2);
             }
-            return new ArrayRealVector(new double[] { sum - 1.0 }, false);
+            return new ArrayRealVector(new double[]{sum - 1.0});
         }
 
-        /** {@inheritDoc} */
         @Override
-        public RealMatrix jacobian(final RealVector x) {
-            final RealMatrix jacobian = MatrixUtils.createRealMatrix(1, N);
-            for (int i = 0; i < N; ++i) {
-                jacobian.setEntry(0, i, 2.0 * x.getEntry(i));
+        public RealMatrix jacobian(RealVector x) {
+            final double[][] j = new double[1][50];
+            for (int i = 0; i < x.getDimension(); i++) {
+                j[0][i] = 2.0 * x.getEntry(i);
             }
-            return jacobian;
+            return new Array2DRowRealMatrix(j, false);
         }
 
+        @Override public int dim() { return 50; }
     }
 
+    @Test
+    public void testHS395() {
+        double[] start = new double[50];
+        for (int i = 0; i < 50; i++) {
+            start[i] = 2.0;
+        }
+        
+        InitialGuess guess = new InitialGuess(start);
+        SQPOptimizerS2 optimizer = HSProblemTestUtils.newOptimizer();
+        SQPOption option=new SQPOption();
+        option.setGradientMode(GradientMode.FORWARD);
+        double val = 1.9166668;
+
+        LagrangeSolution sol = optimizer.optimize(
+                option,
+           guess,
+            new ObjectiveFunction(new HS395Obj()),
+            new HS395Eq()
+        );
+
+        HSProblemTestUtils.assertExpectedObjective(val, sol);
+    }
+  
 }
