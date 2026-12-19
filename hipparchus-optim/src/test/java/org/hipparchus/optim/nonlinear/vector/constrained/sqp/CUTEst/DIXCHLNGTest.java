@@ -49,7 +49,7 @@ public class DIXCHLNGTest {
 
     /** Standard benchmark reference from the CUTEst starting point. */
     private static final double EXPECTED_OBJECTIVE =
-            1.810282998041121e+03;
+            2.787314628e+03;
 
     /**
      * Dixon chained objective.

@@ -606,7 +606,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                         final int removedConstraint = active.remove(dropIndex);
                         activeMask[removedConstraint] = false;
                         u=removeMultiplierAt(u, dropIndex);
-                        Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active);
+                        Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active, u);
                         x = xy.getFirst();
                         u = xy.getSecond();
 
@@ -634,7 +634,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 kViolated = -1;
                 refinementDone = true;
 
-               Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active);
+               Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active, u);
                 x = xy.getFirst();
                 u = xy.getSecond();
 
@@ -662,7 +662,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 final boolean equality = constraintIndex < p;
 
                 // Checkpoint the last complete iterate before the first partial step.
-                // After refinement, preserve the multipliers and their constraint indices.
+                // Preserve the multipliers and their constraint indices.
                 RealVector savedX = null;
                 RealVector savedU = null;
                 List<Integer> savedActive = null;
@@ -699,19 +699,6 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                                 activeMask[index] = true;
                             }
                         }
-                        if (!refinementDone) {
-                            // Recover a complete primal-dual iterate, then recheck
-                            // dual feasibility and all constraint violations.
-                            final Pair<RealVector, RealVector> xy =
-                                    recomputeXY(x, G, g0, C, c0, qrUpdater, active);
-                            if (xy == null) {
-                                return buildFailureSolution(ERROR_NUMERICAL);
-                            }
-                            x = xy.getFirst();
-                            u = xy.getSecond();
-                            refinementDone = true;
-                            continue optimizationLoop;
-                        }
                         if (savedU != null) {
                             // The restored active set may have a different order.
                             final int[] positions = new int[mc];
@@ -722,6 +709,19 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                             for (int i = 0; i < active.size(); i++) {
                                 u.setEntry(i, savedU.getEntry(positions[active.get(i)]));
                             }
+                        }
+                        if (!refinementDone) {
+                            // Recover a complete primal-dual iterate, then recheck
+                            // dual feasibility and all constraint violations.
+                            final Pair<RealVector, RealVector> xy =
+                                    recomputeXY(x, G, g0, C, c0, qrUpdater, active, u);
+                            if (xy == null) {
+                                return buildFailureSolution(ERROR_NUMERICAL);
+                            }
+                            x = xy.getFirst();
+                            u = xy.getSecond();
+                            refinementDone = true;
+                            continue optimizationLoop;
                         }
                         if (t1 == Double.POSITIVE_INFINITY && t2 == Double.POSITIVE_INFINITY &&
                             !x.isNaN() && !x.isInfinite() && !u.isNaN() && !u.isInfinite() &&
@@ -738,10 +738,8 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                         if (savedX == null) {
                             savedX = x.copy();
                             removedConstraints = new ArrayList<>();
-                            if (refinementDone) {
-                                savedU = u.copy();
-                                savedActive = new ArrayList<>(active);
-                            }
+                            savedU = u.copy();
+                            savedActive = new ArrayList<>(active);
                         }
                         if (t1 < Double.POSITIVE_INFINITY) {
                             // Step is also in primal x = x.add(z.mapMultiply(t));
@@ -905,98 +903,96 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
     }
 
     /**
-     * Incremental recomputation of primal x and active multipliers y after a change
-     * in the working set (for example after dropping one negative active multiplier).
+     * Refine the primal point and active multipliers by correcting the KKT residuals.
+     * The active-space correction satisfies the active constraints; its contribution
+     * to the stationarity residual is accumulated before the free-space and dual
+     * corrections are computed from the same projected residual. The original
+     * objective matrix is used to evaluate the residual and its correction.
      *
-     * Unlike the absolute KKT reconstruction, this version starts from the current
-     * primal point xCurrent and only applies:
-     *
-     * 1) an active-space correction to reduce the residuals of the current active set,
-     * 2) a free-space correction to improve projected stationarity,
-     * 3) a recomputation of the active multipliers consistent with the corrected x.
-     *
-     * Convention:
-     * - objective: 0.5 * x^T G x + g0^T x, with G = L*L^T
-     * - constraints: C^T x + c0 >= 0
-     *
-     * @param x  the current primal point
-     * @param G         the quadratic objective matrix
-     * @param g0        the linear objective vector
-     * @param C         the constraint matrix
-     * @param c0        the constraint constants
+     * @param x the current primal point
+     * @param G the quadratic objective matrix
+     * @param g0 the linear objective vector
+     * @param C the constraint matrix (constraints stored as rows)
+     * @param c0 the constraint constants
      * @param qrUpdater the factorization updater
-     * @param active    the current active set
-     * @return a Pair containing the corrected primal x and the active multipliers y
+     * @param active the current active set
+     * @param u the current active multipliers in active-set order
+     * @return the corrected primal point and active multipliers
      */
-    private Pair<RealVector, RealVector> recomputeXY(final RealVector x,
-                                                     final RealMatrix G,
-                                                     final RealVector g0,
-                                                     final RealMatrix C,
-                                                     final RealVector c0,
-                                                     final QRUpdater qrUpdater,
-                                                     final List<Integer> active) {
+   private Pair<RealVector, RealVector> recomputeXY(final RealVector x,
+                                                 final RealMatrix G,
+                                                 final RealVector g0,
+                                                 final RealMatrix C,
+                                                 final RealVector c0,
+                                                 final QRUpdater qrUpdater,
+                                                 final List<Integer> active,
+                                                 final RealVector u) {
 
-        final int nAct = active.size();
+    final int n = x.getDimension();
+    final int nAct = active.size();
+    final double[] atu = nAct > 0 ? new double[n] : null;
 
+    if (nAct > 0) {
+        final RealVector rp = new ArrayRealVector(nAct);
 
-        // --------------------------------------------------------------
-        // 1) Active-space correction: reduce active residuals starting from xCurrent
-        //    rp_i = -(a_i^T x + c0_i)
-        // --------------------------------------------------------------
-        if (nAct > 0) {
-            final double[] rpData = new double[nAct];
-            for (int i = 0; i < nAct; i++) {
-                final int idx = active.get(i);
-                final RealVector ai = C.getRowVector(idx);
-                rpData[i] = -(ai.dotProduct(x) + c0.getEntry(idx));
+        // Compute the primal residual and A^T u
+        // in a single traversal of the active constraints.
+        for (int i = 0; i < nAct; i++) {
+            final int idx = active.get(i);
+            final double ui = u.getEntry(i);
+            double s = c0.getEntry(idx);
+
+            for (int j = 0; j < n; j++) {
+                final double a = C.getEntry(idx, j);
+                s += a * x.getEntry(j);
+                atu[j] += ui * a;
             }
-            final RealVector rp = new ArrayRealVector(rpData, false);
 
-            final RealVector tActive = qrUpdater.solveRT(rp);
-            if (tActive == null) {
-                return null; // singular / numerically unsafe
-            }
-
-            // Original: xRec = xRec.add(qrUpdater.applyJActive(tActive));
-            // Optimized: in-place addition to avoid object allocation
-            x.combineToSelf(1.0, 1.0, qrUpdater.applyJActive(tActive));
+            rp.setEntry(i, -s);
         }
 
-        // --------------------------------------------------------------
-        // 2) Free-space correction: improve projected stationarity
-        //    grad = G*x + g0
-        // --------------------------------------------------------------
+        // Correct the active primal residual.
+        final RealVector tActive = qrUpdater.solveRT(rp);
 
-        // Original: final RealVector gMid = G.operate(xRec).add(g0);
-        // Optimized: allocate once for G.operate(xRec), then combine in-place
-        final RealVector gMid = G.operate(x);
-        gMid.combineToSelf(1.0, 1.0, g0);
-
-        final RealVector dMid = qrUpdater.computeD(gMid);
-
-        // Original: xRec = xRec.subtract(qrUpdater.computeZ(dMid));
-        // Optimized: in-place subtraction (xRec = 1.0 * xRec + (-1.0) * Z)
-        x.combineToSelf(1.0, -1.0, qrUpdater.computeZ(dMid));
-
-        // --------------------------------------------------------------
-        // 3) Recompute active multipliers from corrected xRec
-        // --------------------------------------------------------------
-        if (nAct == 0) {
-            return new Pair<>(x, new ArrayRealVector(0));
-        }
-
-        RealVector yActive = qrUpdater.solveR(dMid);
-
-        if (yActive == null) {
+        if (tActive == null) {
             return null;
         }
 
-        if (yActive.getDimension() > nAct) {
-            yActive = yActive.getSubVector(0, nAct);
-        }
-
-        return new Pair<>(x, yActive);
+        x.combineToSelf(1.0, 1.0,
+                        qrUpdater.applyJActive(tActive));
     }
+
+    // Evaluate the dual residual at the corrected primal point.
+    final RealVector rd = G.operate(x);
+
+    for (int j = 0; j < n; j++) {
+        rd.addToEntry(j, g0.getEntry(j) -
+                       (atu == null ? 0.0 : atu[j]));
+    }
+
+    // Project the dual residual onto the active and free spaces.
+    final RealVector d = qrUpdater.computeD(rd);
+
+    // Apply the free-space primal correction.
+    x.combineToSelf(1.0, -1.0, qrUpdater.computeZ(d));
+
+    if (nAct == 0) {
+        return new Pair<>(x, u);
+    }
+
+    // Compute and apply the incremental dual correction.
+    final RealVector deltaU = qrUpdater.solveR(d);
+
+    if (deltaU == null) {
+        return null;
+    }
+
+    for (int i = 0; i < nAct; i++) {
+        u.addToEntry(i, deltaU.getEntry(i));
+    }
+
+    return new Pair<>(x, u);
+}
 
     /**
      * Private container for the integrated QP system.

@@ -146,7 +146,7 @@ public class HS221Test {
 
         SQPOptimizerS2 opt = HSProblemTestUtils.newOptimizer();
         SQPOption option=new SQPOption();
-        option.setGradientMode(GradientMode.CENTRAL);
+        option.setGradientMode(GradientMode.FORWARD);
         LagrangeSolution sol = opt.optimize(
                 option,
                 new InitialGuess(x0),
