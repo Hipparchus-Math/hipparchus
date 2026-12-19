@@ -60,6 +60,12 @@ public class JDKRandomGenerator extends IntRandomGenerator implements Serializab
 
     /**
      * Creates an instance that wraps the given {@link Random} instance.
+     * <p>
+     * To use the {@code setSeed} methods of this generator, {@code random} must
+     * support {@link Random#setSeed(long)}. Some generators
+     * do not support it, for example {@link java.util.concurrent.ThreadLocalRandom#current()}
+     * and the generators returned by {@code Random.from(...)}: with them, the
+     * {@code setSeed} methods throw {@link UnsupportedOperationException}.
      *
      * @param random JDK {@link Random} instance that will generate the
      * the random data.
@@ -70,19 +76,28 @@ public class JDKRandomGenerator extends IntRandomGenerator implements Serializab
         delegate = random;
     }
 
-    /** {@inheritDoc} */
+    /** {@inheritDoc}
+     * @throws UnsupportedOperationException if the wrapped {@link Random} does not
+     * support setting the seed (see {@link #JDKRandomGenerator(Random)})
+     */
     @Override
     public void setSeed(int seed) {
         delegate.setSeed(seed);
     }
 
-    /** {@inheritDoc} */
+    /** {@inheritDoc}
+     * @throws UnsupportedOperationException if the wrapped {@link Random} does not
+     * support setting the seed (see {@link #JDKRandomGenerator(Random)})
+     */
     @Override
     public void setSeed(long seed) {
         delegate.setSeed(seed);
     }
 
-    /** {@inheritDoc} */
+    /** {@inheritDoc}
+     * @throws UnsupportedOperationException if the wrapped {@link Random} does not
+     * support setting the seed (see {@link #JDKRandomGenerator(Random)})
+     */
     @Override
     public void setSeed(int[] seed) {
         delegate.setSeed(convertToLong(seed));
