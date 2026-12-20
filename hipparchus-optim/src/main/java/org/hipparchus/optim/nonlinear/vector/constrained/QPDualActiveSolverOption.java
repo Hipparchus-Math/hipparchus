@@ -29,24 +29,16 @@ public class QPDualActiveSolverOption implements OptimizationData  {
      /** Default Matrix Mode */
     public static final QPMatrixMode DEFAULT_MATRIX_MODE = QPMatrixMode.FULL;
 
-    /**
-    *  Default Relaxed feasibility tolerance used only when both the primal and dual
-     * step are not available. In that numerically stalled case, a target
-     * constraint whose violation does not exceed this value is accepted as
-     * numerically feasible.
+    /** Default value of the legacy relaxed feasibility tolerance.
+     * @deprecated since 5.1, relaxed feasibility is no longer used by the solver.
      */
-    public static final double DEFAULT_EPSILON_RELAXATION = 1.0e-12;//>0
-
+    @Deprecated(since = "5.1")
+    public static final double DEFAULT_EPSILON_RELAXATION = 1.0e-12;
 
     /** Tolerance for constraint satisfaction */
     private double eps;
 
-    /**
-     * Relaxed feasibility tolerance used only when both the primal and dual
-     * step are not available for ill conditioning problems. In that numerically stalled case, a target
-     * constraint whose violation does not exceed this value is accepted as
-     * numerically feasible. For the major part of the problems choosing 10.0*eps is enough
-     */
+    /** Legacy tolerance retained only for source and binary compatibility. */
     private double epsRelaxation;
 
     /** Matrix Mode */
@@ -75,17 +67,21 @@ public class QPDualActiveSolverOption implements OptimizationData  {
         return eps;
     }
 
-     /** Set tolerance convergence for constraint in case of degeneracy
-     *  typical 10.0*eps
-     * @param epsRelaxation  tolerance for convergence
+    /** Set the legacy relaxed feasibility tolerance.
+     * <p>The value is retained for compatibility but is no longer used by the solver.</p>
+     * @param epsRelaxation legacy relaxed feasibility tolerance
+     * @deprecated since 5.1, use {@link #setEps(double)} to set the convergence tolerance.
      */
+    @Deprecated(since = "5.1")
     public void setEpsRelaxation(final double epsRelaxation) {
         this.epsRelaxation = epsRelaxation;
     }
 
-    /** get tolerance for convergence for constraint in case of degeneracy.
-     * @return tolerance for convergence for constraint in case of degeneracy
+    /** Get the legacy relaxed feasibility tolerance.
+     * @return the retained legacy value, which is not used by the solver
+     * @deprecated since 5.1, use {@link #getEps()} for the convergence tolerance.
      */
+    @Deprecated(since = "5.1")
     public double getEpsRelaxation() {
         return epsRelaxation;
     }

@@ -20,7 +20,6 @@ import org.hipparchus.optim.nonlinear.vector.constrained.LagrangeSolution;
 import org.hipparchus.optim.nonlinear.vector.constrained.SQPOptimizerS2;
 import org.hipparchus.optim.nonlinear.vector.constrained.TwiceDifferentiableFunction;
 import org.hipparchus.util.FastMath;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public class HS358Test {
@@ -47,7 +46,7 @@ public class HS358Test {
             final double x4 = FastMath.max(LB[3], FastMath.min(UB[3], x.getEntry(3)));
             final double x5 = FastMath.max(LB[4], FastMath.min(UB[4], x.getEntry(4)));
             for (int i = 0; i < 33; i++) {
-                final double ti = i * 0.1 + 2.0;
+                final double ti = i * 10.0;
                 final double fi = Y[i] - (x1 + x2 * FastMath.exp(-x4 * ti) +
                                           x3 * FastMath.exp(-x5 * ti));
                 fx += fi * fi;
@@ -65,7 +64,7 @@ public class HS358Test {
             final double x5 = FastMath.max(LB[4], FastMath.min(UB[4], x.getEntry(4)));
 
             for (int i = 0; i < 33; i++) {
-                final double ti = i * 0.1 + 2.0;
+                final double ti = i * 10.0;
                 final double exp4 = FastMath.exp(-x4 * ti);
                 final double exp5 = FastMath.exp(-x5 * ti);
                 final double fi = Y[i] - (x1 + x2 * exp4 + x3 * exp5);
@@ -86,7 +85,6 @@ public class HS358Test {
     }
 
     @Test
-    @Disabled // disabled as we reach a local minimum and not the expected global one
     void testHS358() {
         final HS358Obj obj = new HS358Obj();
         

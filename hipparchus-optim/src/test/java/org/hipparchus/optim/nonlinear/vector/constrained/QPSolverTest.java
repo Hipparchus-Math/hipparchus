@@ -112,4 +112,34 @@ public class QPSolverTest {
         assertEquals(0, solution.getX().getDimension());
         assertEquals(QPDualActiveSolver.ERROR_CHOLESKY_DECOMPOSITION, solution.getLambda().getEntry(0), 0.0);
     }
+
+    @Test
+    public void testTerminalRecoveryWithinTolerance() {
+        final LagrangeSolution solution = solveConflictingInequalities(5.0e-9);
+        assertArrayEquals(new double[] { 1.0 }, solution.getX().toArray(), 1.0e-14);
+        assertArrayEquals(new double[] { 1.0, 0.0 }, solution.getLambda().toArray(), 1.0e-14);
+        assertEquals(0.5, solution.getValue(), 1.0e-14);
+    }
+
+    @Test
+    public void testTerminalRecoveryOutsideTolerance() {
+        final LagrangeSolution solution = solveConflictingInequalities(2.0e-8);
+        assertEquals(0, solution.getX().getDimension());
+        assertEquals(QPDualActiveSolver.ERROR_INFEASIBLE, solution.getLambda().getEntry(0), 0.0);
+    }
+
+    /** Solve a one-variable QP with conflicting lower and upper inequalities.
+     * @param gap incompatibility of the inequalities
+     * @return solver result
+     */
+    private LagrangeSolution solveConflictingInequalities(final double gap) {
+        final QuadraticFunction q = new QuadraticFunction(new double[][] { { 1.0 } },
+                                                          new double[] { 0.0 }, 0.0);
+        final LinearInequalityConstraint constraints =
+                new LinearInequalityConstraint(new double[][] { { 1.0 }, { -1.0 } },
+                                               new double[] { 1.0, gap - 1.0 });
+        final QPDualActiveSolverOption option = new QPDualActiveSolverOption();
+        option.setEps(1.0e-9);
+        return new QPDualActiveSolver().optimize(option, new ObjectiveFunction(q), constraints);
+    }
 }

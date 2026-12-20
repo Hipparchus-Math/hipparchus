@@ -16,6 +16,7 @@ target
 *~
 /.externalToolBuilders/
 /maven-eclipse.xml
+*/nbactions.xml
 hs_err_pid*.log
 replay_pid*.log
 

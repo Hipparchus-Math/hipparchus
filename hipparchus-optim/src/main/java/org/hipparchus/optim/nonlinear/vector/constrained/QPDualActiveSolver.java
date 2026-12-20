@@ -19,7 +19,9 @@ package org.hipparchus.optim.nonlinear.vector.constrained;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathIllegalArgumentException;
+import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.linear.ArrayRealVector;
 import org.hipparchus.linear.DecompositionSolver;
 import org.hipparchus.linear.MatrixUtils;
@@ -72,6 +74,9 @@ public class QPDualActiveSolver extends QPOptimizer {
 
     /** Machine epsilon for tolerance checks. */
     private static final double EPS = FastMath.ulp(1.0);
+
+    /** Maximum normalized constraint violation accepted on terminal numerical degeneracy. */
+    private static final double RECOVERY_TOLERANCE = 1.0e-8;
 
     /**
      * Maximum number of iterations allowed. Will be adjusted based on the problem
@@ -473,8 +478,16 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
 
     /**
      * Main optimization routine.
-     *
-     * @return the optimal solution or null if infeasible
+     * <p>
+     * If neither a primal nor a dual step is available before refinement, the
+     * last complete primal-dual iterate is restored by reinserting the removed
+     * inequalities and matching the saved multipliers to the restored active set.
+     * KKT refinement corrects the primal point and the active multipliers before
+     * the optimization loop resumes. If both steps are unavailable after refinement,
+     * the restored iterate is accepted only if all constraints satisfy the
+     * terminal recovery tolerance.
+     * </p>
+     * @return the optimal solution or a failure solution containing an error code
      */
     @Override
     public LagrangeSolution doOptimize() {
@@ -504,6 +517,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
              weights = record.weights;
         }
         RealMatrix G=null;
+        final RealMatrix workingG;
         RealVector x=null;
         RealMatrix L=null;
         RealMatrix L1=null;
@@ -515,6 +529,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 final double eps = matrixDecompositionTolerance.getEpsMatrixDecomposition();
                 final RegularizedCholeskyDecomposition cholesky =
                         new RegularizedCholeskyDecomposition(G, settings.getEps(), settings.getEps());
+                workingG = cholesky.getRegularizedMatrix();
                 DecompositionSolver solver = cholesky.getSolver();
 
                 x = solver.solve(g0).mapMultiply(-1.0);
@@ -530,6 +545,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
 
             L = function.getP();
             G = L.multiplyTransposed(L);
+            workingG = G;
             L1 = inverseLowerTriangular(L);
 
             x = L1.preMultiply(L1.operate(g0)).mapMultiply(-1.0);
@@ -539,6 +555,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
             L1 = function.getP();
             L = inverseLowerTriangular(L1);
             G = L.multiplyTransposed(L);
+            workingG = G;
 
 
             x = L1.preMultiply(L1.operate(g0)).mapMultiply(-1.0);
@@ -564,35 +581,36 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
         int iteration = 0;
         boolean refinementDone = false;
         // Active-set loop for all constraints
+        optimizationLoop:
         while (mc != 0 && iteration++ < maxIter) {
 
             // Check Dual Feasibility delete constraint with negative multiplier and recalculate solution
                 boolean dualFeasible = false;
 
-                // Continua finché non è dual-fattibile o non svuotiamo il set
+                // Continue until the active set is dual feasible or empty.
                 while (!dualFeasible && !active.isEmpty()) {
                     dualFeasible = true;
                     int dropIndex = -1;
 
 
-//                    // 1. Identifica il primo moltiplicatore negativo puro
+                    // Find the first negative inequality multiplier.
                     for (int j = 0; j < active.size(); j++) {
-                        if (active.get(j) >= p) { // Se è una disuguaglianza
+                        if (active.get(j) >= p) {
                             if (u.getEntry(j) < 0.0) {
                                 dropIndex = j;
                                 dualFeasible = false;
-                                break; // Esce al primo negativo incontrato
+                                break;
                             }
                         }
                     }
 
-                    // 2. Se trovato, effettua il drop e riesegui il KKT da capo
+                    // Remove the inequality and refine the primal-dual iterate.
                     if (dropIndex >= 0) {
                         qrUpdater.deleteConstraint(dropIndex);
                         final int removedConstraint = active.remove(dropIndex);
                         activeMask[removedConstraint] = false;
                         u=removeMultiplierAt(u, dropIndex);
-                        Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active);
+                        Pair<RealVector, RealVector> xy = recomputeXY(x, workingG, g0, C, c0, qrUpdater, active, u);
                         x = xy.getFirst();
                         u = xy.getSecond();
 
@@ -620,7 +638,7 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 kViolated = -1;
                 refinementDone = true;
 
-               Pair<RealVector, RealVector> xy = recomputeXY(x, G, g0, C, c0, qrUpdater, active);
+               Pair<RealVector, RealVector> xy = recomputeXY(x, workingG, g0, C, c0, qrUpdater, active, u);
                 x = xy.getFirst();
                 u = xy.getSecond();
 
@@ -647,6 +665,13 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                 final int constraintIndex = kViolated;
                 final boolean equality = constraintIndex < p;
 
+                // Checkpoint the last complete iterate before the first partial step.
+                // Preserve the multipliers and their constraint indices.
+                RealVector savedX = null;
+                RealVector savedU = null;
+                List<Integer> savedActive = null;
+                List<Integer> removedConstraints = null;
+
                 // Dual step loop update multiplier and x (if step is also in primal)
                 // until primal step is not done
                 while (iteration++ < maxIter) {
@@ -666,15 +691,73 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                     signedStep = reverseStep ? -t : t;
 
                     if (!Double.isFinite(t)) {
-                        return cvMax < this.settings.getEpsRelaxation() ?
-                               buildSolution(x, u, active, G, g0, g, p, m) :
-                               buildFailureSolution(ERROR_INFEASIBLE);
+                        if (savedX != null) {
+                            x = savedX;
+                            // Reinsert the removed inequalities in removal order.
+                            for (final int index : removedConstraints) {
+                                final RealVector restoredD = qrUpdater.computeD(C.getRowVector(index));
+                                if (!qrUpdater.addConstraint(restoredD)) {
+                                    return buildFailureSolution(ERROR_NUMERICAL);
+                                }
+                                active.add(index);
+                                activeMask[index] = true;
+                            }
+                        }
+                        if (savedU != null) {
+                            // The restored active set may have a different order.
+                            final int[] positions = new int[mc];
+                            for (int i = 0; i < savedActive.size(); i++) {
+                                positions[savedActive.get(i)] = i;
+                            }
+                            u = new ArrayRealVector(active.size());
+                            for (int i = 0; i < active.size(); i++) {
+                                u.setEntry(i, savedU.getEntry(positions[active.get(i)]));
+                            }
+                        }
+                        if (!refinementDone) {
+                            // Recover a complete primal-dual iterate, then recheck
+                            // dual feasibility and all constraint violations.
+                            final Pair<RealVector, RealVector> xy =
+                                    recomputeXY(x, workingG, g0, C, c0, qrUpdater, active, u);
+                            if (xy == null) {
+                                return buildFailureSolution(ERROR_NUMERICAL);
+                            }
+                            x = xy.getFirst();
+                            u = xy.getSecond();
+                            refinementDone = true;
+                            continue optimizationLoop;
+                        }
+                        if (t1 == Double.POSITIVE_INFINITY && t2 == Double.POSITIVE_INFINITY &&
+                            !x.isNaN() && !x.isInfinite() && !u.isNaN() && !u.isInfinite()) {
+                            // Check all constraints at the restored point, including active ones.
+                            final RealVector residuals = C.operate(x);
+                            residuals.combineToSelf(1.0, 1.0, c0);
+                            for (int i = 0; i < residuals.getDimension(); i++) {
+                                final double residual = residuals.getEntry(i);
+                                final double violation = i < p ? FastMath.abs(residual) :
+                                                         FastMath.max(0.0, -residual);
+                                final double weight = weights.getEntry(i);
+                                // A zero gradient cannot reduce a nonzero constant violation.
+                                final double scaled = weight > 0.0 ? violation * weight : violation;
+                                if (!(scaled <= RECOVERY_TOLERANCE)) {
+                                    return buildFailureSolution(ERROR_INFEASIBLE);
+                                }
+                            }
+                            return buildSolution(x, u, active, G, g0, g, p, m);
+                        }
+                        return buildFailureSolution(ERROR_INFEASIBLE);
                     }
 
                     if (t1 <= t2) {
                         break; // Primal full step (exit from dual step loop)
                     } else {
-                        // Manage dual step
+                        // Save the complete iterate before the first partial step.
+                        if (savedX == null) {
+                            savedX = x.copy();
+                            removedConstraints = new ArrayList<>();
+                            savedU = u.copy();
+                            savedActive = new ArrayList<>(active);
+                        }
                         if (t1 < Double.POSITIVE_INFINITY) {
                             // Step is also in primal x = x.add(z.mapMultiply(t));
                             x.combineToSelf(1.0, signedStep, z);
@@ -685,6 +768,9 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                         qrUpdater.deleteConstraint(dropIndex);
                         final int removedConstraint = active.remove(dropIndex);
                         activeMask[removedConstraint] = false;
+                        if (removedConstraints != null) {
+                            removedConstraints.add(removedConstraint);
+                        }
 
                     }
                 }
@@ -746,22 +832,46 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
     }
 
     /**
-     * Computes the inverse of a lower-triangular matrix via forward
-     * substitution.
-     *
+     * Computes the inverse of a lower triangular matrix by forward substitution,
+     * processing one row of the inverse at a time.
+     * <p>
+     * From {@code L * inverse = I}, row {@code i} is obtained from the
+     * previously computed rows and the diagonal entry {@code L(i, i)}.
+     * Only the structurally nonzero triangular region is processed.
+     * </p>
      * @param L lower triangular matrix
-     * @return inverse of Lower Triangular Matrix
+     * @return inverse of the lower triangular matrix
+     * @throws MathIllegalArgumentException if the matrix is not square
+     * @throws MathRuntimeException if a diagonal entry has an absolute value
+     *         smaller than {@link Precision#SAFE_MIN}
      */
     private RealMatrix inverseLowerTriangular(final RealMatrix L) {
         final int n = L.getRowDimension();
-        final RealMatrix Linv = MatrixUtils.createRealMatrix(n, n);
-        for (int i = 0; i < n; i++) {
-            final RealVector e = new ArrayRealVector(n);
-            e.setEntry(i, 1.0);
-            MatrixUtils.solveLowerTriangularSystem(L, e);
-            Linv.setColumnVector(i, e);
+        if (L.getColumnDimension() != n) {
+            throw new MathIllegalArgumentException(LocalizedCoreFormats.NON_SQUARE_MATRIX,
+                                                   n, L.getColumnDimension());
         }
-        return Linv;
+        final RealMatrix inverse = MatrixUtils.createRealMatrix(n, n);
+        for (int i = 0; i < n; ++i) {
+            final double diagonal = L.getEntry(i, i);
+            if (FastMath.abs(diagonal) < Precision.SAFE_MIN) {
+                throw new MathRuntimeException(
+                        LocalizedCoreFormats.ZERO_DENOMINATOR);
+            }
+            final RealVector row = new ArrayRealVector(n);
+            for (int k = 0; k < i; ++k) {
+                final double lik = L.getEntry(i, k);
+                for (int j = 0; j <= k; ++j) {
+                    row.setEntry(j, row.getEntry(j) - lik * inverse.getEntry(k, j));
+                }
+            }
+            for (int j = 0; j < i; ++j) {
+                row.setEntry(j, row.getEntry(j) / diagonal);
+            }
+            row.setEntry(i, 1.0 / diagonal);
+            inverse.setRowVector(i, row);
+        }
+        return inverse;
     }
 
     /**
@@ -779,28 +889,21 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
     }
 
     /**
-     * Incremental recomputation of primal x and active multipliers y after a change
-     * in the working set (for example after dropping one negative active multiplier).
+     * Refine the primal point and active multipliers by correcting the KKT residuals.
+     * The active-space correction reduces the active constraint residuals.
+     * The stationarity residual at the corrected primal point is projected once
+     * to compute both the free-space and active multiplier corrections.
+     * The working objective matrix is consistent with the current factorization.
      *
-     * Unlike the absolute KKT reconstruction, this version starts from the current
-     * primal point xCurrent and only applies:
-     *
-     * 1) an active-space correction to reduce the residuals of the current active set,
-     * 2) a free-space correction to improve projected stationarity,
-     * 3) a recomputation of the active multipliers consistent with the corrected x.
-     *
-     * Convention:
-     * - objective: 0.5 * x^T G x + g0^T x, with G = L*L^T
-     * - constraints: C^T x + c0 >= 0
-     *
-     * @param x  the current primal point
-     * @param G         the quadratic objective matrix
-     * @param g0        the linear objective vector
-     * @param C         the constraint matrix
-     * @param c0        the constraint constants
+     * @param x the current primal point
+     * @param G the working quadratic objective matrix
+     * @param g0 the linear objective vector
+     * @param C the constraint matrix (constraints stored as rows)
+     * @param c0 the constraint constants
      * @param qrUpdater the factorization updater
-     * @param active    the current active set
-     * @return a Pair containing the corrected primal x and the active multipliers y
+     * @param active the current active set
+     * @param u the current active multipliers in active-set order
+     * @return the corrected primal point and active multipliers
      */
     private Pair<RealVector, RealVector> recomputeXY(final RealVector x,
                                                      final RealMatrix G,
@@ -808,68 +911,72 @@ private Pair<Integer, Double> findDualBlockingConstraint(final RealVector u,
                                                      final RealMatrix C,
                                                      final RealVector c0,
                                                      final QRUpdater qrUpdater,
-                                                     final List<Integer> active) {
+                                                     final List<Integer> active,
+                                                     final RealVector u) {
 
+        final int n = x.getDimension();
         final int nAct = active.size();
+        final double[] atu = nAct > 0 ? new double[n] : null;
 
-
-        // --------------------------------------------------------------
-        // 1) Active-space correction: reduce active residuals starting from xCurrent
-        //    rp_i = -(a_i^T x + c0_i)
-        // --------------------------------------------------------------
         if (nAct > 0) {
-            final double[] rpData = new double[nAct];
+            final RealVector rp = new ArrayRealVector(nAct);
+
+            // Compute the primal residual and C_A^T u
+            // in a single traversal of the active constraints.
             for (int i = 0; i < nAct; i++) {
                 final int idx = active.get(i);
-                final RealVector ai = C.getRowVector(idx);
-                rpData[i] = -(ai.dotProduct(x) + c0.getEntry(idx));
-            }
-            final RealVector rp = new ArrayRealVector(rpData, false);
+                final double ui = u.getEntry(i);
+                double s = c0.getEntry(idx);
 
+                for (int j = 0; j < n; j++) {
+                    final double a = C.getEntry(idx, j);
+                    s += a * x.getEntry(j);
+                    atu[j] += ui * a;
+                }
+
+                rp.setEntry(i, -s);
+            }
+
+            // Correct the active primal residual.
             final RealVector tActive = qrUpdater.solveRT(rp);
+
             if (tActive == null) {
-                return null; // singular / numerically unsafe
+                return null;
             }
 
-            // Original: xRec = xRec.add(qrUpdater.applyJActive(tActive));
-            // Optimized: in-place addition to avoid object allocation
             x.combineToSelf(1.0, 1.0, qrUpdater.applyJActive(tActive));
         }
 
-        // --------------------------------------------------------------
-        // 2) Free-space correction: improve projected stationarity
-        //    grad = G*x + g0
-        // --------------------------------------------------------------
+        // Evaluate the dual residual at the corrected primal point.
+        final RealVector rd = G.operate(x);
 
-        // Original: final RealVector gMid = G.operate(xRec).add(g0);
-        // Optimized: allocate once for G.operate(xRec), then combine in-place
-        final RealVector gMid = G.operate(x);
-        gMid.combineToSelf(1.0, 1.0, g0);
-
-        final RealVector dMid = qrUpdater.computeD(gMid);
-
-        // Original: xRec = xRec.subtract(qrUpdater.computeZ(dMid));
-        // Optimized: in-place subtraction (xRec = 1.0 * xRec + (-1.0) * Z)
-        x.combineToSelf(1.0, -1.0, qrUpdater.computeZ(dMid));
-
-        // --------------------------------------------------------------
-        // 3) Recompute active multipliers from corrected xRec
-        // --------------------------------------------------------------
-        if (nAct == 0) {
-            return new Pair<>(x, new ArrayRealVector(0));
+        for (int j = 0; j < n; j++) {
+            rd.addToEntry(j, g0.getEntry(j) -
+                           (atu == null ? 0.0 : atu[j]));
         }
 
-        RealVector yActive = qrUpdater.solveR(dMid);
+        // Project the dual residual onto the active and free spaces.
+        final RealVector d = qrUpdater.computeD(rd);
 
-        if (yActive == null) {
+        // Apply the free-space primal correction.
+        x.combineToSelf(1.0, -1.0, qrUpdater.computeZ(d));
+
+        if (nAct == 0) {
+            return new Pair<>(x, u);
+        }
+
+        // Compute and apply the incremental dual correction.
+        final RealVector deltaU = qrUpdater.solveR(d);
+
+        if (deltaU == null) {
             return null;
         }
 
-        if (yActive.getDimension() > nAct) {
-            yActive = yActive.getSubVector(0, nAct);
+        for (int i = 0; i < nAct; i++) {
+            u.addToEntry(i, deltaU.getEntry(i));
         }
 
-        return new Pair<>(x, yActive);
+        return new Pair<>(x, u);
     }
 
     /**

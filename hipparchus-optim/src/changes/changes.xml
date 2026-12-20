@@ -47,6 +47,15 @@ If the output is not quite correct, check for invisible trailing spaces!
   </properties>
   <body>
     <release version="5.1" date="TBD" description="TBD">
+      <action dev="rocca" type="fix">
+        Recover from numerical degeneracy in QPDualActiveSolver by restoring the primal iterate,
+        reinserting removed inequalities and applying the existing KKT refinement before restarting
+        the optimization loop. Deprecate the relaxed feasibility tolerance, which is no longer used.
+      </action>
+      <action dev="rocca" type="update">
+        Optimize dense lower triangular matrix inversion in QPDualActiveSolver using row-wise
+        forward substitution.
+      </action>
     </release>
     <release version="5.0" date="2026-11-27" description="This is a major release.>
       <action dev="vincent" type="update" issue="issues/516">
