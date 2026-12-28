@@ -409,6 +409,10 @@ public class ComplexSchurTransformer {
 
     }
 
+    /** Get the eigen values from a complex matrix, using Schur decomposition.
+     * @param matrix complex matrix
+     * @return eigen values
+     */
     public static Complex[] getEigenvalues(FieldMatrix<Complex> matrix) {
       // 1. Perform the Schur Decomposition
       ComplexSchurTransformer transformer = new ComplexSchurTransformer(matrix);
