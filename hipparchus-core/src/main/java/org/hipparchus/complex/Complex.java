@@ -953,8 +953,13 @@ public class Complex implements CalculusFieldElement<Complex>, Comparable<Comple
         }
 
         final double expm1Real = FastMath.expm1(real);
-        final SinCos sc        = FastMath.sinCos(imaginary);
-        return createComplex(expm1Real * sc.cos(), expm1Real * sc.sin());
+        final SinCos scIO2     = FastMath.sinCos(imaginary * 0.5);
+        final double twoS      = scIO2.sin() + scIO2.sin();
+        final double cosMinus1 = -twoS * scIO2.sin();
+        final double sin       =  twoS * scIO2.cos();
+
+        return createComplex(expm1Real * (cosMinus1 + 1) + cosMinus1, (expm1Real + 1) * sin);
+
     }
 
     /**

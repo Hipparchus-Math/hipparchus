@@ -1087,11 +1087,37 @@ public class FieldComplexTest extends CalculusFieldElementAbstractTest<FieldComp
     @Test
     void testExpM1() {
         UnitTestUtils.customAssertSame(FieldComplex.getNaN(Binary64Field.getInstance()), FieldComplex.getNaN(Binary64Field.getInstance()).expm1());
+
+        // the reference values have been computed using emacs calc as an independent implementation
         final double testValue = FastMath.scalb(1.0, -30);
-        assertEquals(FastMath.expm1(testValue), build(testValue, 0).expm1().getRealPart().getReal(), 1.0e-30);
-        assertTrue(FastMath.expm1(testValue) - build(testValue).exp().subtract(1.0).getReal() > 4.0e-19);
-        assertEquals(0.0, build(0, testValue).expm1().getRealPart().getReal(), 1.0e-30);
-        assertEquals(0.0, build(0, testValue).expm1().getImaginaryPart().getReal(), 1.0e-30);
+
+        final FieldComplex<Binary64> tA = build(testValue, 0);
+        assertEquals(FastMath.expm1(testValue), tA.expm1().getReal(), 1.0e-30);
+        assertTrue(FastMath.expm1(testValue) - tA.exp().subtract(1.0).getReal() > 4.0e-19);
+
+        final FieldComplex<Binary64> tB = build(0, testValue);
+        assertEquals(-4.3368086899420177e-19, tB.expm1().getReal(),      1.0e-35);
+        assertEquals( 9.3132257461547852e-10, tB.expm1().getImaginary().getReal(), 1.0e-26);
+
+        assertEquals(-0.459697694131860282599063, FieldComplex.getI(Binary64Field.getInstance()).expm1().getReal(),                1.0e-30);
+        assertEquals( 0.841470984807896506652502, FieldComplex.getI(Binary64Field.getInstance()).expm1().getImaginary().getReal(), 1.0e-30);
+
+        final FieldComplex<Binary64> tC = build(0.125, 0.625);
+        assertEquals(-0.081058395638414530345328, tC.expm1().getReal(),                2.0e-17);
+        assertEquals( 0.663002069726103347560092, tC.expm1().getImaginary().getReal(), 2.0e-16);
+
+        final FieldComplex<Binary64> tD = build(0.125, -0.625);
+        assertEquals(-0.081058395638414530345328, tD.expm1().getReal(),                2.0e-17);
+        assertEquals(-0.663002069726103347560092, tD.expm1().getImaginary().getReal(), 2.0e-16);
+
+        final FieldComplex<Binary64> tE = build(-0.125, 0.625);
+        assertEquals(-0.284327558926304116927074, tE.expm1().getReal(),                2.0e-17);
+        assertEquals( 0.516346531080651458053789, tE.expm1().getImaginary().getReal(), 2.0e-16);
+
+        final FieldComplex<Binary64> tF = build(-0.125, -0.625);
+        assertEquals(-0.284327558926304116927074, tF.expm1().getReal(),                2.0e-17);
+        assertEquals(-0.516346531080651458053789, tF.expm1().getImaginary().getReal(), 2.0e-16);
+
     }
 
     @Test

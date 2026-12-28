@@ -50,8 +50,11 @@ If the output is not quite correct, check for invisible trailing spaces!
       <action type="update" due-to="Yuki Yang" issue="issues/527">
         Documented that the Random wrapped by JDKRandomGenerator must support setSeed.
       </action>
+      <action type="update" due-to="vera-rubin" issue="issues/523">
+        Fixed {Field}Complex.expm1 bogus implementation.
+      </action>
     </release>
-    <release version="5.0" date="2026-11-27" description="This is a major release.>
+    <release version="5.0" date="2026-11-27" description="This is a major release.">
       <action dev="luc" type="fix" due-to="ajrilatt" issue="issues/521">
         Fixed log normal distribution inverse CDF.
       </action>

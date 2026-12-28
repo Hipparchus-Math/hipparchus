@@ -1052,8 +1052,13 @@ public class FieldComplex<T extends CalculusFieldElement<T>> implements Calculus
         }
 
         final T              expm1Real = FastMath.expm1(real);
-        final FieldSinCos<T> sc        = FastMath.sinCos(imaginary);
-        return createComplex(expm1Real.multiply(sc.cos()), expm1Real.multiply(sc.sin()));
+        final FieldSinCos<T> scIO2     = FastMath.sinCos(imaginary.multiply(0.5));
+        final T              twoS      = scIO2.sin().add(scIO2.sin());
+        final T              cosMinus1 = twoS.multiply(scIO2.sin()).negate();
+        final T              sin       = twoS.multiply(scIO2.cos());
+
+        return createComplex(expm1Real.multiply(cosMinus1.add(1)).add(cosMinus1), expm1Real.add(1).multiply(sin));
+
     }
 
     /**
