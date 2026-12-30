@@ -319,4 +319,34 @@ public class ComplexSchurTransformerTest {
     }
   }
 
+  /** The QR iteration stalls on these matrices until an exceptional shift is used. */
+  @Test
+  void testExceptionalShift() {
+    final Complex c = new Complex(2.0, 3.0);
+    for (int n = 3; n <= 25; n++) {
+      // companion matrix of x^n - c
+      final Complex[][] data = new Complex[n][n];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+          data[i][j] = i == j + 1 ? Complex.ONE : Complex.ZERO;
+        }
+      }
+      data[0][n - 1] = c;
+      final FieldMatrix<Complex> matrix = MatrixUtils.createFieldMatrix(data);
+      checkSchurDecomposition(matrix);
+      for (final Complex value : ComplexSchurTransformer.getEigenvalues(matrix)) {
+        assertEquals(0.0, value.pow(n).subtract(c).norm(), 1.0e-10);
+      }
+    }
+  }
+
+  @Test
+  void testZeroMatrix() {
+    final FieldMatrix<Complex> zero = MatrixUtils.createFieldMatrix(ComplexField.getInstance(), 4, 4);
+    checkSchurDecomposition(zero);
+    for (final Complex value : ComplexSchurTransformer.getEigenvalues(zero)) {
+      assertTrue(value.isZero());
+    }
+  }
+
 }

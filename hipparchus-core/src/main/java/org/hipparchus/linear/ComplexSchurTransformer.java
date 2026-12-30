@@ -235,7 +235,6 @@ public class ComplexSchurTransformer {
     private void transformToSchur() {
         final int n = matrixT.length;
         final double norm = getNorm();
-        final ComplexShiftInfo shift = new ComplexShiftInfo();
 
         int iteration = 0;
         int iu = n - 1;
@@ -243,12 +242,12 @@ public class ComplexSchurTransformer {
             final int il = findSmallSubDiagonalElement(iu, norm);
 
             if (il == iu) {
-                // Convergence: Add accumulated shift back to eigenvalue
-                matrixT[iu][iu] = matrixT[iu][iu].add(shift.exShift);
+                // Convergence: the sub-diagonal element is negligible
+                matrixT[iu][iu - 1] = Complex.ZERO;
                 iu--;
                 iteration = 0;
             } else {
-                computeShift(iu, iteration, shift);
+                final Complex shift = computeShift(iu, iteration);
                 if (++iteration > MAX_ITERATIONS) {
                     throw new MathIllegalStateException(LocalizedCoreFormats.CONVERGENCE_FAILED,
                                                         MAX_ITERATIONS);
@@ -256,9 +255,6 @@ public class ComplexSchurTransformer {
 
                 performQRStep(il, iu, shift);
             }
-        }
-        if (n > 0) {
-            matrixT[0][0] = matrixT[0][0].add(shift.exShift);
         }
     }
 
@@ -279,7 +275,7 @@ public class ComplexSchurTransformer {
             if (s == 0.0) {
                 s = norm;
             }
-            if (matrixT[l][l - 1].norm() < epsilon * s) {
+            if (matrixT[l][l - 1].norm() <= epsilon * s) {
                 break;
             }
             l--;
@@ -287,33 +283,26 @@ public class ComplexSchurTransformer {
         return l;
     }
 
-    private void computeShift(final int idx, final int iteration,
-        final ComplexShiftInfo shift) {
+    /**
+     * Compute the shift of a QR step.
+     * <p>The shift is only used implicitly: a QR step is a similarity transformation,
+     * so nothing has to be added back to the eigenvalues.</p>
+     *
+     * @param idx index of the last row of the active block
+     * @param iteration number of iterations already done for this block
+     * @return shift
+     */
+    private Complex computeShift(final int idx, final int iteration) {
       // If iterations are high, use ad-hoc (exceptional) shifts to break cycles.
-      // We check iterations 10, 20, and 30 to inject shifts if convergence is stalling.
-      if (iteration == 10 || iteration == 20 || iteration == 30) {
-        // Accumulate the previous shift into the total shift
-        shift.exShift = shift.exShift.add(shift.x);
+      if (iteration > 0 && iteration % 10 == 0) {
+        final double norm1 = matrixT[idx][idx - 1].norm();
+        final double norm2 = (idx > 1) ? matrixT[idx - 1][idx - 2].norm() : 0.0;
 
-        // Calculate the magnitude of the sub-diagonal elements to determine the scale
-        // Safe check for bounds is included.
-        double norm1 = matrixT[idx][idx - 1].norm();
-        double norm2 = (idx > 1) ? matrixT[idx - 1][idx - 2].norm() : 0.0;
-        double s = norm1 + norm2;
-
-        // Vary the shift strategy to ensure we don't get stuck in a specific cycle.
-        // - Iteration 10 & 20: Use the classic empirical shift factor 0.75
-        // - Iteration 30: Use 0.964, a heuristic value (from JAMA/EISPACK) known to break
-        //   cycles that are stable under 0.75.
-        double alpha = (iteration == 30) ? 0.964 : 0.75;
-
-        shift.x = new Complex(alpha * s);
-
-        // Subtract this new exceptional shift from the diagonal to stabilize the matrix
-        for (int i = 0; i <= idx; i++) {
-          matrixT[i][i] = matrixT[i][i].subtract(shift.x);
-        }
-        return;
+        // Vary the shift strategy to ensure we don't get stuck in a specific cycle:
+        // 0.75 is the classic empirical factor, 0.964 is known to break cycles
+        // that are stable under 0.75 (from JAMA/EISPACK).
+        final double alpha = (iteration % 30 == 0) ? 0.964 : 0.75;
+        return matrixT[idx][idx].add(alpha * (norm1 + norm2));
       }
 
       // Standard Wilkinson Shift
@@ -335,14 +324,14 @@ public class ComplexSchurTransformer {
 
       // Choose the root closer to d (the bottom-right element) to maximize convergence
       if (root1.subtract(d).norm() < root2.subtract(d).norm()) {
-        shift.x = root1;
+        return root1;
       } else {
-        shift.x = root2;
+        return root2;
       }
     }
 
-    private void performQRStep(final int il, final int iu, final ComplexShiftInfo shift) {
-        Complex x = matrixT[il][il].subtract(shift.x);
+    private void performQRStep(final int il, final int iu, final Complex shift) {
+        Complex x = matrixT[il][il].subtract(shift);
         Complex y = matrixT[il + 1][il];
 
         for (int k = il; k < iu; k++) {
@@ -397,16 +386,6 @@ public class ComplexSchurTransformer {
                 matrixT[k + 1][k - 1] = Complex.ZERO;
             }
         }
-    }
-
-    private static class ComplexShiftInfo {
-
-        /** Current shift. */
-        private Complex x = Complex.ZERO;
-
-        /** Accumulated shift. */
-        private Complex exShift = Complex.ZERO;
-
     }
 
     /** Get the eigen values from a complex matrix, using Schur decomposition.

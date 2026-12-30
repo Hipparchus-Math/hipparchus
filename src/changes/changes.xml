@@ -47,6 +47,9 @@ If the output is not quite correct, check for invisible trailing spaces!
   </properties>
   <body>
     <release version="5.1" date="TBD" description="TBD">
+      <action type="update" due-to="Axel Kramer" issue="issues/442">
+        Fixed exceptional shift in ComplexSchurTransformer.
+      </action>
       <action type="update" due-to="Yuki Yang" issue="issues/527">
         Documented that the Random wrapped by JDKRandomGenerator must support setSeed.
       </action>
